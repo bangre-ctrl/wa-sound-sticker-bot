@@ -10,8 +10,7 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "@whiskeysockets/baileys": "^6.7.18",
-    "https-proxy-agent": "^9.1.0",
+    "@whiskeysockets/baileys": "^7.0.0-rc14",
     "pino": "^10.4.0",
     "qrcode-terminal": "^0.12.0"
   }
