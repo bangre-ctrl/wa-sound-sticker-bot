@@ -25,11 +25,16 @@ async function hasAudio(file) {
 
 async function makeSticker(input, output, duration, maxSeconds) {
   const dur = Math.min(duration || maxSeconds, maxSeconds)
-  // Try sharper/faster first, fall back to lower fps/quality until < 500 KB.
+  // Prioritaskan fps (halus) daripada kualitas per-frame: turunkan
+  // quality dulu, fps belakangan. compression_level/method 6 = file
+  // lebih kecil di ukuran yang sama, jadi fps tinggi lebih gampang muat.
   const attempts = [
-    { fps: 12, q: 70 },
-    { fps: 10, q: 60 },
-    { fps: 8, q: 50 },
+    { fps: 15, q: 35 },
+    { fps: 12, q: 40 },
+    { fps: 12, q: 30 },
+    { fps: 10, q: 40 },
+    { fps: 10, q: 30 },
+    { fps: 8, q: 40 },
     { fps: 6, q: 40 },
     { fps: 5, q: 30 },
   ]
@@ -37,7 +42,8 @@ async function makeSticker(input, output, duration, maxSeconds) {
     await run('ffmpeg', [
       '-y', '-v', 'error', '-i', input, '-t', String(dur),
       '-vf', `scale=512:512:force_original_aspect_ratio=decrease,fps=${a.fps},pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=rgba`,
-      '-c:v', 'libwebp_anim', '-loop', '0', '-q:v', String(a.q),
+      '-c:v', 'libwebp_anim', '-loop', '0', '-lossless', '0',
+      '-compression_level', '6', '-method', '6', '-q:v', String(a.q),
       '-pix_fmt', 'rgba', output,
     ])
     const size = fs.statSync(output).size
