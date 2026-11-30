@@ -28,7 +28,7 @@ const {
   DisconnectReason,
 } = require('@whiskeysockets/baileys')
 const { applySoundStickerPatch } = require('./sound-patch')
-const { probeDuration, hasAudio, makeSticker, makeAudio } = require('./convert')
+const { probeDuration, hasAudio, makeSticker, makeAudio, makeImageSticker } = require('./convert')
 
 applySoundStickerPatch()
 
@@ -41,7 +41,7 @@ if (fs.existsSync(envFile)) {
   }
 }
 
-const SOUND_COMMAND = process.env.SOUND_COMMAND || process.env.COMMAND || '.a'
+const SOUND_COMMAND = process.env.SOUND_COMMAND || '.a'
 const PLAIN_COMMAND = process.env.PLAIN_COMMAND || '.s'
 const MAX_SECONDS = parseInt(process.env.MAX_SECONDS || '25', 10)
 const PAIRING_NUMBER = (process.env.PAIRING_NUMBER || '').replace(/\D/g, '')
@@ -73,6 +73,31 @@ async function sendSoundSticker(sock, jid, webpPath, oggPath, duration, quoted) 
     { quoted },
   )
   await sock.relayMessage(jid, waMsg.message, { messageId: waMsg.key.id })
+}
+
+async function handleImage(sock, msg) {
+  const jid = msg.key.remoteJid
+  const imageMsg = msg.message.imageMessage
+  if (!imageMsg) return
+  const caption = (imageMsg.caption || '').trim()
+  // Foto cuma bisa jadi stiker biasa (.s); .a butuh audio, jadi foto .a
+  // diperlakukan sama seperti .s.
+  if (!caption.startsWith(PLAIN_COMMAND) && !caption.startsWith(SOUND_COMMAND)) return
+  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  const input = path.join(TMP, `${id}.jpg`)
+  const webp = path.join(TMP, `${id}.webp`)
+  try {
+    const buf = await downloadMediaMessage(msg, 'buffer', {}, { logger: pino({ level: 'silent' }) })
+    fs.writeFileSync(input, buf)
+    const sticker = await makeImageSticker(input, webp)
+    await sock.sendMessage(jid, { sticker: fs.readFileSync(webp) }, { quoted: msg })
+    console.log(`[STICKER] ${id} image ok, ${(sticker.size / 1024).toFixed(0)} KB`)
+  } catch (e) {
+    console.log('[ERROR]', e.message)
+    try { await sock.sendMessage(jid, { text: `Gagal bikin stiker: ${e.message}` }, { quoted: msg }) } catch {}
+  } finally {
+    for (const f of [input, webp]) { try { fs.unlinkSync(f) } catch {} }
+  }
 }
 
 async function handleVideo(sock, msg) {
@@ -186,6 +211,7 @@ async function start() {
       if (!msg.message || msg.key.fromMe) continue
       const text = msg.message.conversation || msg.message.extendedTextMessage?.text || ''
       if (msg.message.videoMessage) { await handleVideo(sock, msg); continue }
+      if (msg.message.imageMessage) { await handleImage(sock, msg); continue }
       if (text.trim() === '.ping') await sock.sendMessage(msg.key.remoteJid, { text: `Bot stiker jalan ✅ Kirim video + caption ${SOUND_COMMAND} (bersuara) atau ${PLAIN_COMMAND} (tanpa suara)` }, { quoted: msg })
       if (text.trim() === '.help') await sock.sendMessage(msg.key.remoteJid, { text: `Kirim video (max ${MAX_SECONDS} detik) dengan caption ${SOUND_COMMAND} buat stiker bersuara, atau ${PLAIN_COMMAND} buat stiker biasa tanpa suara.` }, { quoted: msg })
     }

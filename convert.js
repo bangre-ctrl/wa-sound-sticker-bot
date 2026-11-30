@@ -63,4 +63,15 @@ async function makeAudio(input, output, duration) {
   return output
 }
 
-module.exports = { probeDuration, hasAudio, makeSticker, makeAudio }
+async function makeImageSticker(input, output) {
+  await run('ffmpeg', [
+    '-y', '-v', 'error', '-i', input,
+    '-vf', 'scale=512:512:force_original_aspect_ratio=increase,crop=512:512,format=rgba',
+    '-c:v', 'libwebp', '-lossless', '0', '-compression_level', '4', '-method', '4', '-q:v', '80',
+    '-pix_fmt', 'rgba', output,
+  ])
+  const size = fs.statSync(output).size
+  return { file: output, size }
+}
+
+module.exports = { probeDuration, hasAudio, makeSticker, makeAudio, makeImageSticker }
