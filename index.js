@@ -1,5 +1,6 @@
 // WhatsApp Sound Sticker Bot — built from scratch (Baileys + FFmpeg).
-// Kirim video dengan caption !a ke nomor bot -> bot balas stiker animasi bersuara.
+// Kirim video dengan caption .a ke nomor bot -> bot balas stiker animasi bersuara.
+// Caption .s -> stiker biasa tanpa suara.
 // Login: QR di terminal, atau pairing code kalau PAIRING_NUMBER diisi.
 // WARNING: bot WhatsApp unofficial (Baileys). Akun bisa di-ban WhatsApp.
 // Pakai nomor kedua / nomor yang rela hilang, bukan nomor utama.
@@ -40,7 +41,8 @@ if (fs.existsSync(envFile)) {
   }
 }
 
-const COMMAND = process.env.COMMAND || '!a'
+const SOUND_COMMAND = process.env.SOUND_COMMAND || process.env.COMMAND || '.a'
+const PLAIN_COMMAND = process.env.PLAIN_COMMAND || '.s'
 const MAX_SECONDS = parseInt(process.env.MAX_SECONDS || '25', 10)
 const PAIRING_NUMBER = (process.env.PAIRING_NUMBER || '').replace(/\D/g, '')
 const TMP = path.join(__dirname, 'tmp')
@@ -78,7 +80,9 @@ async function handleVideo(sock, msg) {
   const videoMsg = msg.message.videoMessage
   if (!videoMsg) return
   const caption = (videoMsg.caption || '').trim()
-  if (!caption.startsWith(COMMAND)) return
+  const withSound = caption.startsWith(SOUND_COMMAND)
+  const plain = caption.startsWith(PLAIN_COMMAND)
+  if (!withSound && !plain) return
 
   const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   const input = path.join(TMP, `${id}.mp4`)
@@ -87,13 +91,18 @@ async function handleVideo(sock, msg) {
   try {
     const buf = await downloadMediaMessage(msg, 'buffer', {}, { logger: pino({ level: 'silent' }) })
     fs.writeFileSync(input, buf)
-    if (!(await hasAudio(input))) {
-      await sock.sendMessage(jid, { text: 'Video ini nggak ada suaranya, kirim video yang ada audionya ya.' }, { quoted: msg })
+    if (withSound && !(await hasAudio(input))) {
+      await sock.sendMessage(jid, { text: 'Video ini nggak ada suaranya, kirim video yang ada audionya ya. Kalau mau stiker tanpa suara, pakai caption .s' }, { quoted: msg })
       return
     }
     const fullDur = await probeDuration(input)
     const dur = Math.min(fullDur || MAX_SECONDS, MAX_SECONDS)
     const sticker = await makeSticker(input, webp, dur, MAX_SECONDS)
+    if (plain) {
+      await sock.sendMessage(jid, { sticker: fs.readFileSync(webp) }, { quoted: msg })
+      console.log(`[STICKER] ${id} plain ok, ${(sticker.size / 1024).toFixed(0)} KB, ${sticker.duration}s, fps ${sticker.fps}`)
+      return
+    }
     await makeAudio(input, ogg, sticker.duration)
     try {
       await sendSoundSticker(sock, jid, webp, ogg, sticker.duration, msg)
@@ -132,7 +141,7 @@ async function start() {
     if (connection === 'open') {
       alreadyOpen = true
       console.log('[LOGIN] Terhubung sebagai', sock.user?.id)
-      console.log(`[READY] Kirim video dengan caption ${COMMAND} ke nomor ini, bot balas stiker bersuara. Max ${MAX_SECONDS} detik.`)
+      console.log(`[READY] Kirim video dengan caption ${SOUND_COMMAND} (bersuara) atau ${PLAIN_COMMAND} (tanpa suara) ke nomor ini. Max ${MAX_SECONDS} detik.`)
     }
     if (connection === 'close') {
       const code = lastDisconnect?.error?.output?.statusCode
@@ -177,8 +186,8 @@ async function start() {
       if (!msg.message || msg.key.fromMe) continue
       const text = msg.message.conversation || msg.message.extendedTextMessage?.text || ''
       if (msg.message.videoMessage) { await handleVideo(sock, msg); continue }
-      if (text.trim() === '!ping') await sock.sendMessage(msg.key.remoteJid, { text: 'Bot stiker jalan ✅ Kirim video + caption !a' }, { quoted: msg })
-      if (text.trim() === '!help') await sock.sendMessage(msg.key.remoteJid, { text: `Kirim video (max ${MAX_SECONDS} detik, ada suaranya) dengan caption ${COMMAND}, aku balas stiker animasi bersuara.` }, { quoted: msg })
+      if (text.trim() === '.ping') await sock.sendMessage(msg.key.remoteJid, { text: `Bot stiker jalan ✅ Kirim video + caption ${SOUND_COMMAND} (bersuara) atau ${PLAIN_COMMAND} (tanpa suara)` }, { quoted: msg })
+      if (text.trim() === '.help') await sock.sendMessage(msg.key.remoteJid, { text: `Kirim video (max ${MAX_SECONDS} detik) dengan caption ${SOUND_COMMAND} buat stiker bersuara, atau ${PLAIN_COMMAND} buat stiker biasa tanpa suara.` }, { quoted: msg })
     }
   })
 }
