@@ -126,8 +126,11 @@ async function start() {
       const code = lastDisconnect?.error?.output?.statusCode
       console.log('[CONN] Terputus, kode', code)
       if (code !== DisconnectReason.loggedOut) {
-        console.log('[CONN] Nyambung lagi dalam 5 detik…')
-        setTimeout(start, 5000)
+        // Kalau belum ter-link, beri waktu lebih lama supaya pairing code
+        // yang tampil tidak cepat ganti sebelum sempat dimasukkan.
+        const delay = state.creds.registered ? 5000 : 15000
+        console.log(`[CONN] Nyambung lagi dalam ${delay / 1000} detik… (kode baru akan muncul kalau belum ter-link)`)
+        setTimeout(start, delay)
       } else {
         console.log('[CONN] Logged out. Hapus folder session/ lalu jalankan lagi untuk link ulang.')
       }
