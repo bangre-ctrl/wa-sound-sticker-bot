@@ -74,7 +74,6 @@ async function handleVideo(sock, msg) {
   const webp = path.join(TMP, `${id}.webp`)
   const ogg = path.join(TMP, `${id}.ogg`)
   try {
-    await sock.sendMessage(jid, { text: 'Lagi bikin stiker bersuara… ⏳' }, { quoted: msg })
     const buf = await downloadMediaMessage(msg, 'buffer', {}, { logger: pino({ level: 'silent' }) })
     fs.writeFileSync(input, buf)
     if (!(await hasAudio(input))) {
