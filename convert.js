@@ -29,6 +29,8 @@ async function makeSticker(input, output, duration, maxSeconds) {
   // quality dulu, fps belakangan. compression_level/method 6 = file
   // lebih kecil di ukuran yang sama, jadi fps tinggi lebih gampang muat.
   const attempts = [
+    { fps: 20, q: 30 },
+    { fps: 20, q: 25 },
     { fps: 15, q: 35 },
     { fps: 12, q: 40 },
     { fps: 12, q: 30 },
