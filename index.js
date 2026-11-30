@@ -3,6 +3,17 @@
 // Login: QR di terminal, atau pairing code kalau PAIRING_NUMBER diisi.
 // WARNING: bot WhatsApp unofficial (Baileys). Akun bisa di-ban WhatsApp.
 // Pakai nomor kedua / nomor yang rela hilang, bukan nomor utama.
+// Bungkam spam decrypt libsignal ("Failed to decrypt... Bad MAC") —
+// itu pesan lama/grup yang kuncinya sudah tidak cocok, bukan bot rusak.
+// libsignal menulisnya langsung lewat console.error, jadi logger
+// Baileys yang silent tidak mempan; filter di sini.
+const _consoleError = console.error.bind(console)
+console.error = (...args) => {
+  const text = args.map((a) => (a && a.stack) || String(a)).join(' ')
+  if (/Failed to decrypt|Bad MAC|SessionCipher|session_cipher/i.test(text)) return
+  _consoleError(...args)
+}
+
 const fs = require('fs')
 const path = require('path')
 const pino = require('pino')
