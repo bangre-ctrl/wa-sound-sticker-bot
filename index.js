@@ -1,0 +1,160 @@
+// WhatsApp Sound Sticker Bot — built from scratch (Baileys + FFmpeg).
+// Kirim video dengan caption !a ke nomor bot -> bot balas stiker animasi bersuara.
+// Login: QR di terminal, atau pairing code kalau PAIRING_NUMBER diisi.
+// WARNING: bot WhatsApp unofficial (Baileys). Akun bisa di-ban WhatsApp.
+// Pakai nomor kedua / nomor yang rela hilang, bukan nomor utama.
+const fs = require('fs')
+const path = require('path')
+const pino = require('pino')
+const qrcode = require('qrcode-terminal')
+const {
+  default: makeWASocket,
+  useMultiFileAuthState,
+  downloadMediaMessage,
+  prepareWAMessageMedia,
+  generateWAMessageFromContent,
+  DisconnectReason,
+} = require('@whiskeysockets/baileys')
+const { applySoundStickerPatch } = require('./sound-patch')
+const { probeDuration, hasAudio, makeSticker, makeAudio } = require('./convert')
+
+applySoundStickerPatch()
+
+// --- tiny .env loader (no extra dependency) ---
+const envFile = path.join(__dirname, '.env')
+if (fs.existsSync(envFile)) {
+  for (const line of fs.readFileSync(envFile, 'utf8').split('\n')) {
+    const m = line.match(/^\s*([A-Z_]+)\s*=\s*(.+?)\s*$/)
+    if (m && !process.env[m[1]]) process.env[m[1]] = m[2]
+  }
+}
+
+const COMMAND = process.env.COMMAND || '!a'
+const MAX_SECONDS = parseInt(process.env.MAX_SECONDS || '25', 10)
+const PAIRING_NUMBER = (process.env.PAIRING_NUMBER || '').replace(/\D/g, '')
+const TMP = path.join(__dirname, 'tmp')
+fs.mkdirSync(TMP, { recursive: true })
+
+async function sendSoundSticker(sock, jid, webpPath, oggPath, duration, quoted) {
+  const webp = fs.readFileSync(webpPath)
+  const ogg = fs.readFileSync(oggPath)
+  // Upload both media, then build one StickerMessage carrying the AudioMessage.
+  const stickerMedia = await prepareWAMessageMedia(
+    { sticker: webp },
+    { upload: sock.waUploadToServer },
+  )
+  const audioMedia = await prepareWAMessageMedia(
+    { audio: ogg, mimetype: 'audio/ogg; codecs=opus', ptt: false },
+    { upload: sock.waUploadToServer },
+  )
+  const stickerMessage = {
+    ...stickerMedia.stickerMessage,
+    isAnimated: true,
+    audioMessage: audioMedia.audioMessage,
+  }
+  // Make sure the audio length matches the sticker.
+  if (stickerMessage.audioMessage) stickerMessage.audioMessage.seconds = Math.round(duration)
+  const waMsg = generateWAMessageFromContent(
+    jid,
+    { stickerMessage },
+    { quoted },
+  )
+  await sock.relayMessage(jid, waMsg.message, { messageId: waMsg.key.id })
+}
+
+async function handleVideo(sock, msg) {
+  const jid = msg.key.remoteJid
+  const videoMsg = msg.message.videoMessage
+  if (!videoMsg) return
+  const caption = (videoMsg.caption || '').trim()
+  if (!caption.startsWith(COMMAND)) return
+
+  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  const input = path.join(TMP, `${id}.mp4`)
+  const webp = path.join(TMP, `${id}.webp`)
+  const ogg = path.join(TMP, `${id}.ogg`)
+  try {
+    await sock.sendMessage(jid, { text: 'Lagi bikin stiker bersuara… ⏳' }, { quoted: msg })
+    const buf = await downloadMediaMessage(msg, 'buffer', {}, { logger: pino({ level: 'silent' }) })
+    fs.writeFileSync(input, buf)
+    if (!(await hasAudio(input))) {
+      await sock.sendMessage(jid, { text: 'Video ini nggak ada suaranya, kirim video yang ada audionya ya.' }, { quoted: msg })
+      return
+    }
+    const fullDur = await probeDuration(input)
+    const dur = Math.min(fullDur || MAX_SECONDS, MAX_SECONDS)
+    const sticker = await makeSticker(input, webp, dur, MAX_SECONDS)
+    await makeAudio(input, ogg, sticker.duration)
+    try {
+      await sendSoundSticker(sock, jid, webp, ogg, sticker.duration, msg)
+      console.log(`[STICKER] ${id} ok, ${(sticker.size / 1024).toFixed(0)} KB, ${sticker.duration}s, fps ${sticker.fps}`)
+    } catch (e) {
+      // Fallback: stiker biasa + audio terpisah, biar tetap kepakai.
+      console.log('[STICKER] sound send failed, fallback to sticker + audio:', e.message)
+      await sock.sendMessage(jid, { sticker: fs.readFileSync(webp) }, { quoted: msg })
+      await sock.sendMessage(jid, { audio: fs.readFileSync(ogg), mimetype: 'audio/ogg; codecs=opus', ptt: false }, { quoted: msg })
+      await sock.sendMessage(jid, { text: 'Stiker bersuara gagal digabung (WhatsApp kamu mungkin versi lama), jadi aku kirim stiker + suaranya terpisah.' }, { quoted: msg })
+    }
+  } catch (e) {
+    console.log('[ERROR]', e.message)
+    try { await sock.sendMessage(jid, { text: `Gagal bikin stiker: ${e.message}` }, { quoted: msg }) } catch {}
+  } finally {
+    for (const f of [input, webp, ogg]) { try { fs.unlinkSync(f) } catch {} }
+  }
+}
+
+async function start() {
+  const { state, saveCreds } = await useMultiFileAuthState(path.join(__dirname, 'session'))
+  const sock = makeWASocket({
+    auth: state,
+    logger: pino({ level: 'silent' }),
+    browser: ['WaStickerBot', 'Chrome', '1.0'],
+  })
+  sock.ev.on('creds.update', saveCreds)
+
+  sock.ev.on('connection.update', async (u) => {
+    const { connection, lastDisconnect, qr } = u
+    if (qr) {
+      console.log('[LOGIN] Scan QR di bawah pakai WhatsApp > Linked devices > Link a device')
+      qrcode.generate(qr, { small: true })
+    }
+    if (connection === 'open') {
+      console.log('[LOGIN] Terhubung sebagai', sock.user?.id)
+      console.log(`[READY] Kirim video dengan caption ${COMMAND} ke nomor ini, bot balas stiker bersuara. Max ${MAX_SECONDS} detik.`)
+    }
+    if (connection === 'close') {
+      const code = lastDisconnect?.error?.output?.statusCode
+      console.log('[CONN] Terputus, kode', code)
+      if (code !== DisconnectReason.loggedOut) {
+        console.log('[CONN] Nyambung lagi dalam 5 detik…')
+        setTimeout(start, 5000)
+      } else {
+        console.log('[CONN] Logged out. Hapus folder session/ lalu jalankan lagi untuk link ulang.')
+      }
+    }
+  })
+
+  // Pairing code (tanpa kamera): isi PAIRING_NUMBER=62812xxxx di .env
+  if (PAIRING_NUMBER && !state.creds.registered) {
+    setTimeout(async () => {
+      try {
+        const code = await sock.requestPairingCode(PAIRING_NUMBER)
+        console.log(`[LOGIN] Pairing code untuk ${PAIRING_NUMBER}: ${code}`)
+        console.log('[LOGIN] Di HP: WhatsApp > Linked devices > Link a device > Link with phone number instead, lalu ketik kode itu.')
+      } catch (e) { console.log('[LOGIN] Pairing code gagal:', e.message) }
+    }, 3000)
+  }
+
+  sock.ev.on('messages.upsert', async ({ messages, type }) => {
+    if (type !== 'notify') return
+    for (const msg of messages) {
+      if (!msg.message || msg.key.fromMe) continue
+      const text = msg.message.conversation || msg.message.extendedTextMessage?.text || ''
+      if (msg.message.videoMessage) { await handleVideo(sock, msg); continue }
+      if (text.trim() === '!ping') await sock.sendMessage(msg.key.remoteJid, { text: 'Bot stiker jalan ✅ Kirim video + caption !a' }, { quoted: msg })
+      if (text.trim() === '!help') await sock.sendMessage(msg.key.remoteJid, { text: `Kirim video (max ${MAX_SECONDS} detik, ada suaranya) dengan caption ${COMMAND}, aku balas stiker animasi bersuara.` }, { quoted: msg })
+    }
+  })
+}
+
+start().catch((e) => { console.error(e); process.exit(1) })
