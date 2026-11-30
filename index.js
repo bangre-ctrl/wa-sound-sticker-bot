@@ -111,6 +111,7 @@ async function start() {
     browser: ['WaStickerBot', 'Chrome', '1.0'],
   })
   sock.ev.on('creds.update', saveCreds)
+  let alreadyOpen = false
 
   sock.ev.on('connection.update', async (u) => {
     const { connection, lastDisconnect, qr } = u
@@ -119,6 +120,7 @@ async function start() {
       qrcode.generate(qr, { small: true })
     }
     if (connection === 'open') {
+      alreadyOpen = true
       console.log('[LOGIN] Terhubung sebagai', sock.user?.id)
       console.log(`[READY] Kirim video dengan caption ${COMMAND} ke nomor ini, bot balas stiker bersuara. Max ${MAX_SECONDS} detik.`)
     }
@@ -138,12 +140,19 @@ async function start() {
   })
 
   // Pairing code (tanpa kamera): isi PAIRING_NUMBER=62812xxxx di .env
+  // Jangan minta pairing code kalau sudah terhubung (lewat QR) — minta
+  // pairing code sesudah ter-link bisa menendang sesi sampai logout 401.
+  // Cek dari 3 sumber, karena flag registered di memori bisa ketinggalan:
+  // sock.user, event open, dan file session/creds.json di disk.
+  const credsFile = path.join(__dirname, 'session', 'creds.json')
+  const isRegisteredNow = () => {
+    if (alreadyOpen || sock.user) return true
+    if (state.creds.registered) return true
+    try { return !!JSON.parse(fs.readFileSync(credsFile, 'utf8')).registered } catch { return false }
+  }
   if (PAIRING_NUMBER && !state.creds.registered) {
     setTimeout(async () => {
-      // Cek lagi di sini: kalau di antara waktu itu user sudah ter-link
-      // lewat QR, jangan minta pairing code — itu bisa menendang sesi yang
-      // baru saja berhasil terhubung.
-      if (state.creds.registered) return
+      if (isRegisteredNow()) return
       try {
         const code = await sock.requestPairingCode(PAIRING_NUMBER)
         console.log(`[LOGIN] Pairing code untuk ${PAIRING_NUMBER}: ${code}`)
