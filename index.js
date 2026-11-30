@@ -140,6 +140,10 @@ async function start() {
   // Pairing code (tanpa kamera): isi PAIRING_NUMBER=62812xxxx di .env
   if (PAIRING_NUMBER && !state.creds.registered) {
     setTimeout(async () => {
+      // Cek lagi di sini: kalau di antara waktu itu user sudah ter-link
+      // lewat QR, jangan minta pairing code — itu bisa menendang sesi yang
+      // baru saja berhasil terhubung.
+      if (state.creds.registered) return
       try {
         const code = await sock.requestPairingCode(PAIRING_NUMBER)
         console.log(`[LOGIN] Pairing code untuk ${PAIRING_NUMBER}: ${code}`)
