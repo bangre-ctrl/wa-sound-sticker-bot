@@ -41,7 +41,7 @@ async function makeSticker(input, output, duration, maxSeconds) {
   for (const a of attempts) {
     await run('ffmpeg', [
       '-y', '-v', 'error', '-i', input, '-t', String(dur),
-      '-vf', `scale=512:512:force_original_aspect_ratio=decrease,fps=${a.fps},pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=rgba`,
+      '-vf', `scale=512:512:force_original_aspect_ratio=increase,fps=${a.fps},crop=512:512,format=rgba`,
       '-c:v', 'libwebp_anim', '-loop', '0', '-lossless', '0',
       '-compression_level', '6', '-method', '6', '-q:v', String(a.q),
       '-pix_fmt', 'rgba', output,
